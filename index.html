@@ -653,7 +653,7 @@
   <div class="eseite" data-seite="ueber" hidden>
     <div class="ekarte">
       <b id="ueberZahlen"></b>
-      <span class="hinweis" id="ueberVersion" style="display:block;margin:2px 0 0">Version 73 (Hinweise gestapelt, Code bestätigen)</span>
+      <span class="hinweis" id="ueberVersion" style="display:block;margin:2px 0 0">Version 74 (Chrome-Erweiterung, Wunschliste mit Link)</span>
       <div class="aktionen" style="margin:6px 0"><button type="button" id="hilfeAusEinst">? Was bedeutet was?</button></div>
       <p class="hinweis">Die Daten liegen in diesem Browser und – wenn Google Drive verbunden ist – zusätzlich in deinem Drive. Mit „Sync-Datei exportieren“ kannst du jederzeit eine Sicherung ziehen.</p>
     </div>
@@ -872,7 +872,7 @@ const FELDER = [
   ["land", "Land"], ["anzahl", "Anzahl"], ["preis", "EK-Preis (€)"], ["marktwert", "Marktwert (€, ca.)"], ["notizen", "Notizen"]
 ];   // „preis“ bleibt intern der Schlüssel für den EK-Preis, damit alte Einträge und Sync-Dateien passen
 const KEYS = FELDER.map(f => f[0]);
-const EXTRA = ["cover_mbid", "cover_foto", "discogs_id", "bewertung", "wunsch", "zielpreis", "mw_alt", "mw_datum", "angelegt", "kaufdatum", "haendler", "marken", "tracklist", "gehoert_n", "gehoert_zeit"];   // werden nur mitgeführt und synchronisiert
+const EXTRA = ["cover_mbid", "cover_foto", "discogs_id", "bewertung", "wunsch", "zielpreis", "mw_alt", "mw_datum", "angelegt", "kaufdatum", "haendler", "marken", "tracklist", "gehoert_n", "gehoert_zeit", "wunsch_link", "wunsch_preis", "wunsch_preis_datum"];   // werden nur mitgeführt und synchronisiert
 const PFLICHT = ["band", "album", "genre"];
 const FORMATE = ["LP", "Doppel-LP", "EP", "Single 7\"", "Maxi 12\"", "Box-Set", "Sonstiges"];
 // Einfache Zustandsstufen. Alte Einträge mit Goldmine-Kürzeln (M, NM, VG+ …) bleiben unverändert gespeichert und werden nur umgedeutet angezeigt.
@@ -1204,6 +1204,10 @@ function render() {
         t.className = "tag ziel" + (zp != null && mw != null && mw <= zp ? " ok" : ""); t.textContent = "Ziel " + d.zielpreis + " €";
         t.title = t.className.includes("ok") ? "Aktueller Marktwert liegt im Zielpreis" : "Zielpreis"; rechts.append(t);
       }
+      if (d.wunsch === "1" && sichererLink(d.wunsch_link)) {
+        const a = document.createElement("a"); a.className = "tag"; a.href = sichererLink(d.wunsch_link); a.target = "_blank"; a.rel = "noopener noreferrer";
+        a.textContent = (d.wunsch_preis ? d.wunsch_preis + " € " : "") + "↗"; a.title = "Angebot öffnen"; a.style.textDecoration = "none"; a.onclick = ev => ev.stopPropagation(); rechts.append(a);
+      }
       const links = document.createElement("div"); links.className = "links";   // Cover mit Marktwert darunter
       links.append(coverElement(d));
       if (d.marktwert) { const w = document.createElement("span"); w.className = "wert"; w.title = "Marktwert (ca.)"; w.textContent = "≈ " + d.marktwert + " €"; links.append(w); }
@@ -1298,6 +1302,7 @@ function baueFormular() {
     + '<div><label for="f_haendler">Gekauft bei</label><input id="f_haendler" list="haendlerListe" placeholder="z. B. Plattenladen, Discogs"></div>');
   const ws = neuerAbschnitt("details", "Wunschliste");
   ws.insertAdjacentHTML("beforeend", '<div class="full" id="wunschBox"><label for="f_zielpreis">Zielpreis (€)</label><input id="f_zielpreis" inputmode="decimal" placeholder="z. B. 25,00"></div>'
+    + '<div class="full" id="linkBox"><label for="f_wunsch_link">Link zum Angebot</label><div style="display:flex;gap:8px"><input id="f_wunsch_link" inputmode="url" placeholder="https://…" style="flex:1;min-width:0"><a id="linkAuf" class="tag" target="_blank" rel="noopener noreferrer" style="display:none;align-self:center;white-space:nowrap;text-decoration:none">Öffnen ↗</a></div><div class="hinweis" id="linkPreis"></div></div>'
     + '<div class="full kauf" id="kaufBox"><button type="button" id="gekauft">✓ Gekauft – in die Sammlung übernehmen</button></div>');
   // Marktwert-Knopf und Hinweis gehören jetzt in den Abschnitt „Menge & Preis“; Reihenfolge im Reiter „Details“ festlegen
   const abschnitt = t => [...grid.children].find(e => e.firstChild && e.firstChild.textContent === t);
@@ -1374,6 +1379,8 @@ function oeffne(uid) {
   formBewertung = d ? Math.min(5, parseInt(d.bewertung, 10) || 0) : 0; sterneZeigen();
   formWunsch = d ? d.wunsch === "1" : modus === "wunsch";
   $("#f_zielpreis").value = d ? d.zielpreis || "" : "";
+  $("#f_wunsch_link").value = d ? d.wunsch_link || "" : ""; linkZeigen();
+  $("#linkPreis").textContent = d && d.wunsch_preis ? "Zuletzt gesehen: " + d.wunsch_preis + " €" + (d.wunsch_preis_datum ? " (" + new Date(+d.wunsch_preis_datum).toLocaleDateString("de-DE") + ")" : "") : "";
   $("#f_kaufdatum").value = d ? d.kaufdatum || "" : ""; $("#f_haendler").value = d ? d.haendler || "" : "";
   formMarken = d ? markenListe(d) : []; $("#markeNeu").value = ""; markenZeichnen();
   formTracks = d ? d.tracklist || "" : ""; tlVersuch = false; tlZeigen();
@@ -1702,6 +1709,8 @@ $("#form").addEventListener("submit", async e => {
   const werte = {}; KEYS.forEach(k => werte[k] = $("#f_" + k).value.trim());
   werte.bewertung = formBewertung ? String(formBewertung) : ""; werte.wunsch = formWunsch ? "1" : "";
   werte.zielpreis = formWunsch ? $("#f_zielpreis").value.trim() : "";
+  werte.wunsch_link = formWunsch ? sichererLink($("#f_wunsch_link").value) : "";
+  if (!formWunsch) { werte.wunsch_preis = ""; werte.wunsch_preis_datum = ""; }
   werte.kaufdatum = /^\d{4}-\d{2}-\d{2}$/.test($("#f_kaufdatum").value) ? $("#f_kaufdatum").value : ""; werte.haendler = $("#f_haendler").value.trim();
   if ($("#markeNeu").value.trim()) markeHinzu($("#markeNeu").value);
   werte.marken = formMarken.join(", ");
@@ -1748,6 +1757,55 @@ $("#loeschen").onclick = async () => {
   });
 };
 $("#neu").onclick = () => scanStart();   // Plus öffnet direkt den Barcode-Scan; „Von Hand eintragen“ führt zum Formular
+
+// ---------- Chrome-Erweiterung: Link-Helfer und Übernahme von Wunschlisten-Einträgen ----------
+function sichererLink(x) {
+  x = String(x || "").trim(); if (!x) return "";
+  if (!/^https?:\/\//i.test(x)) x = "https://" + x;
+  try { const u = new URL(x); return /^https?:$/.test(u.protocol) ? u.href.slice(0, 1000) : ""; } catch (e) { return ""; }
+}
+function linkZeigen() {
+  const a = $("#linkAuf"), l = sichererLink($("#f_wunsch_link").value);
+  if (l) { a.href = l; a.style.display = ""; } else { a.removeAttribute("href"); a.style.display = "none"; }
+}
+document.addEventListener("input", e => { if (e.target && e.target.id === "f_wunsch_link") linkZeigen(); });
+const extText = (x, n) => String(x == null ? "" : x).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n || 200);
+function extUebernehmen(items) {
+  let neu = 0, akt = 0; const quittung = [];
+  (Array.isArray(items) ? items.slice(0, 200) : []).forEach(it => {
+    if (!it || typeof it !== "object") return;
+    const band = extText(it.band, 150), album = extText(it.album, 200), code = ziffern(extText(it.barcode, 20));
+    const link = sichererLink(it.link), preis = extText(it.preis, 20).replace(/[^\d.,]/g, "");
+    if (!album && !code) return;
+    const treffer = alleAktiv().find(d => (code && ziffern(d.barcode) === code) || (album && norm(d.album) === norm(album) && (!band || norm(d.band) === norm(band))));
+    if (it.id) quittung.push(String(it.id));
+    if (treffer) {
+      if (treffer.wunsch !== "1") return;   // schon in der Sammlung: nichts tun
+      let ge = false;
+      if (link && treffer.wunsch_link !== link) { treffer.wunsch_link = link; ge = true; }
+      if (preis && treffer.wunsch_preis !== preis) { treffer.wunsch_preis = preis; treffer.wunsch_preis_datum = String(Date.now()); ge = true; }
+      if (ge) { treffer.geaendert = Date.now(); akt++; }
+      return;
+    }
+    const jetzt = Date.now();
+    daten.push({ uid: neueUid(), geaendert: jetzt, geloescht: false, band: band || "Unbekannt", album: album || "Unbekannt", genre: "Unbekannt", jahr: extText(it.jahr, 4).replace(/\D/g, "").slice(0, 4), label: "", format: extText(it.format, 40) || "LP", zustand: "", katalognr: "", barcode: code, land: "", anzahl: "1", preis: "", marktwert: "",
+      notizen: "Von der Chrome-Erweiterung übernommen" + (it.shop ? " (" + extText(it.shop, 40) + ")" : ""),
+      wunsch: "1", wunsch_link: link, wunsch_preis: preis, wunsch_preis_datum: preis ? String(jetzt) : "", angelegt: String(jetzt) });
+    neu++;
+  });
+  if (neu || akt) {
+    speichern(); render();
+    toast((neu ? neu + (neu === 1 ? " Platte" : " Platten") + " von der Erweiterung auf die Wunschliste übernommen" : "") + (neu && akt ? " · " : "") + (akt ? akt + " aktualisiert" : "") + ".");
+  }
+  return quittung;
+}
+window.addEventListener("message", e => {
+  if (e.source !== window || e.origin !== location.origin || !e.data || typeof e.data !== "object") return;
+  if (e.data.type !== "plattenarchiv-ext-import") return;
+  const q = extUebernehmen(e.data.items);
+  window.postMessage({ type: "plattenarchiv-ext-ack", ids: q }, location.origin);
+});
+try { window.postMessage({ type: "plattenarchiv-ext-hello" }, location.origin); } catch (e) {}
 
 // ---------- Zufallsplatte ----------
 let zufallUid = null;
@@ -2453,7 +2511,7 @@ async function sucheBarcode(code) {
     const w = alleAktiv().find(d => d.wunsch === "1" && gleichCode(d));
     if (w) {
       const wahl = await frage("Diese Platte steht auf deiner Wunschliste:\n" + beschreibe(w), ["Jetzt in die Sammlung übernehmen", "Trotzdem neu anlegen", "Abbrechen"]);
-      if (wahl === 0) { w.wunsch = ""; w.zielpreis = ""; w.geaendert = Date.now(); speichern(); render(); toast("In die Sammlung übernommen – bitte EK-Preis und Zustand ergänzen."); oeffne(w.uid); return; }
+      if (wahl === 0) { w.wunsch = ""; w.zielpreis = ""; w.wunsch_link = ""; w.wunsch_preis = ""; w.wunsch_preis_datum = ""; w.geaendert = Date.now(); speichern(); render(); toast("In die Sammlung übernommen – bitte EK-Preis und Zustand ergänzen."); oeffne(w.uid); return; }
       if (wahl !== 1) return;
     }
   } else {
