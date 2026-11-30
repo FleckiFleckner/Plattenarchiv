@@ -653,7 +653,7 @@
   <div class="eseite" data-seite="ueber" hidden>
     <div class="ekarte">
       <b id="ueberZahlen"></b>
-      <span class="hinweis" id="ueberVersion" style="display:block;margin:2px 0 0">Version 76 (Genre automatisch bei Shop-Platten)</span>
+      <span class="hinweis" id="ueberVersion" style="display:block;margin:2px 0 0">Version 77 (Teilen-Ziel am Handy)</span>
       <div class="aktionen" style="margin:6px 0"><button type="button" id="hilfeAusEinst">? Was bedeutet was?</button></div>
       <p class="hinweis">Die Daten liegen in diesem Browser und – wenn Google Drive verbunden ist – zusätzlich in deinem Drive. Mit „Sync-Datei exportieren“ kannst du jederzeit eine Sicherung ziehen.</p>
     </div>
@@ -863,6 +863,12 @@
   <h2>Treffer wählen</h2>
   <div id="resListe" style="display:grid;gap:8px"></div>
   <div class="aktionen"><span class="spacer"></span><button type="button" id="resAbbrechen">Abbrechen</button></div>
+</dialog>
+
+<dialog id="teilenDlg">
+  <h2 id="teilenTitel"></h2>
+  <div id="teilenInhalt" style="display:grid;gap:10px"></div>
+  <div class="aktionen" id="teilenKnoepfe"></div>
 </dialog>
 
 <script>
@@ -1814,13 +1820,14 @@ function extUebernehmen(items) {
     }
     const jetzt = Date.now();
     daten.push({ uid: neueUid(), geaendert: jetzt, geloescht: false, band: band || "Unbekannt", album: album || "Unbekannt", genre: "Unbekannt", jahr: extText(it.jahr, 4).replace(/\D/g, "").slice(0, 4), label: "", format: extText(it.format, 40) || "LP", zustand: "", katalognr: "", barcode: code, land: "", anzahl: "1", preis: "", marktwert: "",
-      notizen: "Von der Chrome-Erweiterung übernommen" + (it.shop ? " (" + extText(it.shop, 40) + ")" : ""),
+      notizen: (it.quelle === "teilen" ? "Über „Teilen“ übernommen" : "Von der Chrome-Erweiterung übernommen") + (it.shop ? " (" + extText(it.shop, 40) + ")" : ""),
+      cover_mbid: /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(it.mbid || "")) ? String(it.mbid) : "",
       wunsch: "1", wunsch_link: link, cover_url: cov, wunsch_preis: preis, wunsch_preis_datum: preis ? String(jetzt) : "", angelegt: String(jetzt) });
     neu++; const nu = daten[daten.length - 1].uid; if (cov) coverUmwandeln(nu, cov); neueGenres.push(nu);
   });
   if (neu || akt) {
     speichern(); render();
-    toast((neu ? neu + (neu === 1 ? " Platte" : " Platten") + " von der Erweiterung auf die Wunschliste übernommen" : "") + (neu && akt ? " · " : "") + (akt ? akt + " aktualisiert" : "") + ".");
+    toast((neu ? neu + (neu === 1 ? " Platte" : " Platten") + " auf die Wunschliste übernommen" : "") + (neu && akt ? " · " : "") + (akt ? akt + " aktualisiert" : "") + ".");
   }
   (async () => { for (const u of neueGenres) await genreHintergrund(u); })();
   return quittung;
@@ -3229,6 +3236,110 @@ $("#discogsToken").addEventListener("change", e => {
 
 baueFormular(); baueFilter(); render(); bgAnwenden();
 // Als App installierbar / offline nutzbar (nur über https bzw. localhost; in Vorschauen still ohne Wirkung)
+
+// ---------- Teilen-Ziel (Handy): Link/Titel aus einer Shop-App oder dem Browser an das Archiv schicken ----------
+const T_SHOP = /^(emp|jpc|discogs|amazon(\.de)?|impericon|nuclear blast|nuclearblast)(\s.*)?$/i;
+function teilenBereinigen(t) {
+  return String(t || "").replace(/[„“”"«»]/g, "")
+    .replace(/^\s*(schau dir|sieh dir|guck dir|guck mal|check out)\s+(mal\s+)?/i, "").replace(/\s+(auf|bei|on|at)\s+(amazon(\.de)?|jpc|emp|discogs|impericon|nuclear blast)\b.*$/i, "")
+    .replace(/\s+an\s*:?\s*$/i, "")
+    .replace(/\s*[\(\[][^\)\]]*(vinyl|\blp\b|\bcd\b|schallplatte|180|gram|edition|limited|colou?r|gatefold|picture|reissue|remaster|\d+\s*["”']|inch|black|clear|transparent|explicit|import)[^\)\]]*[\)\]]/gi, "")
+    .replace(/\s*[-–—,:]?\s*\b(auf\s+)?(vinyl|vinyl lp|lp|2lp|3lp|schallplatte)\s*$/i, "").replace(/\s+/g, " ").trim();
+}
+function teilenLesen(d) {
+  const alle = [d.url, d.text, d.title].join(" "), m = alle.match(/https?:\/\/[^\s<>"]+/);
+  const link = sichererLink(m ? m[0].replace(/[).,;!]+$/, "") : "");
+  let rest = [d.title, d.text].filter(Boolean).join(" \n ").replace(/https?:\/\/[^\s<>"]+/g, " ").replace(/\s+/g, " ").trim();
+  if (d.title && d.text && norm(d.text).includes(norm(d.title))) rest = String(d.text).replace(/https?:\/\/[^\s<>"]+/g, " ").trim();
+  let slug = "";
+  try {
+    const seg = new URL(link).pathname.split("/").filter(x => /[a-z]{3,}/i.test(x) && x.includes("-") && !/^(dp|gp|release|master|product|products|detail|jpcng|poprock)$/i.test(x)).sort((a, b) => b.length - a.length)[0] || "";
+    slug = decodeURIComponent(seg).replace(/^\d+-/, "").replace(/\.\w{2,4}$/, "").replace(/[-_]+/g, " ").trim();
+  } catch (e) {}
+  let band = "", album = "", t = rest, mm;
+  const teile = t.split(/\s+\|\s+/).filter(x => x && !T_SHOP.test(x.trim()));
+  if (teile.length === 2 && /\b(vinyl|\d?\s?lp|schallplatte)\b/i.test(teile[1])) { album = teilenBereinigen(teile[0]); band = teile[1].replace(/\s+(vinyl|\d?\s?lp|schallplatte)\b.*$/i, "").trim(); }
+  else {
+    t = teilenBereinigen(teile[0] || "");
+    if ((mm = t.match(/^(.+?)\s+(?:vinyl|\d?\s?lp|schallplatte)\s+von\s+(.+)$/i)) || (mm = t.match(/^(.+?)\s+von\s+(.+)$/i))) { album = mm[1].trim(); band = mm[2].trim(); }
+    else if ((mm = t.match(/^(.{1,80}?)\s+[–—-]\s+(.+)$/) || t.match(/^(.{1,80}?):\s+(.+)$/)) && !/^(colou?r|black|clear|transparent|splatter|\d\s?(lp|vinyl)|vinyl|lp|limited|ltd)/i.test(mm[2].trim())) { band = mm[1].trim(); album = mm[2].trim(); }
+    else album = t.replace(/\s+[-–—]\s+(colou?r|black|clear|transparent|splatter|\d\s?(lp|vinyl)).*$/i, "").replace(/\s+(ltd\.?|limited)\b.*$/i, "").trim();
+  }
+  if (!album && slug) album = slug.replace(/(^|\s)(\p{L})/gu, (x, p, c) => p + c.toUpperCase());
+  return { link, band, album, slug, suche: [rest, slug].filter(Boolean).join(" ") };
+}
+function teilenFinde(x) {
+  const t = " " + norm(x.suche + " " + x.band + " " + x.album) + " ";
+  const treffer = alleAktiv().filter(r => {
+    if (r.wunsch === "1" && x.link && r.wunsch_link && r.wunsch_link.replace(/#.*$/, "") === x.link.replace(/#.*$/, "")) return true;
+    const a = norm(r.album); let b = norm(r.band); if (b === "unbekannt" || b === "unknown") b = "";
+    if (a.length < 3 || !t.includes(" " + a + " ")) return false;
+    return b ? t.includes(" " + b + " ") : a.length >= 7;
+  });
+  return treffer.find(r => r.wunsch !== "1") || treffer[0] || null;
+}
+function teilenEl(tag, kl, txt) { const e = document.createElement(tag); if (kl) e.className = kl; if (txt != null) e.textContent = txt; return e; }
+function teilenZeigen(d) {
+  const x = teilenLesen(d), r = teilenFinde(x), dlg = $("#teilenDlg"), inh = $("#teilenInhalt"), kn = $("#teilenKnoepfe");
+  inh.replaceChildren(); kn.replaceChildren();
+  const zu = teilenEl("button", "", "Schließen"); zu.type = "button"; zu.onclick = () => dlg.close();
+  const sp = teilenEl("span", "spacer");
+  if (r) {
+    const habe = r.wunsch !== "1";
+    $("#teilenTitel").textContent = habe ? "✓ Hast du schon" : "★ Schon auf der Wunschliste";
+    const k = teilenEl("div", "karte"); k.append(teilenEl("b", "", r.album), teilenEl("div", "", r.band && r.band !== "Unbekannt" ? r.band : ""), teilenEl("div", "treffer-meta", [r.format, r.jahr, r.zustand, parseInt(r.anzahl, 10) > 1 ? r.anzahl + "×" : ""].filter(Boolean).join(" · ")));
+    inh.append(k);
+    const auf = teilenEl("button", "primary", habe ? "Eintrag öffnen" : "Eintrag ansehen"); auf.type = "button"; auf.onclick = () => { dlg.close(); oeffne(r.uid); };
+    kn.append(zu, sp);
+    if (!habe && x.link && r.wunsch_link !== x.link) {
+      const li = teilenEl("button", "", "Link übernehmen"); li.type = "button";
+      li.onclick = () => { extUebernehmen([{ band: r.band, album: r.album, link: x.link, quelle: "teilen" }]); li.textContent = "✓ Übernommen"; li.disabled = true; };
+      kn.append(li);
+    }
+    kn.append(auf);
+  } else {
+    $("#teilenTitel").textContent = "Noch nicht im Archiv";
+    const hin = teilenEl("div", "hinweis", "Band und Album bitte kurz prüfen:");
+    const lb = teilenEl("label", "", "Band / Künstler"), ib = document.createElement("input"); ib.value = x.band; ib.setAttribute("autocomplete", "off");
+    const la = teilenEl("label", "", "Album"), ia = document.createElement("input"); ia.value = x.album; ia.setAttribute("autocomplete", "off");
+    const vor = teilenEl("div", "", ""); vor.style.cssText = "display:grid;gap:6px";
+    let mbid = "", jahr = "";
+    inh.append(hin, lb, ib, la, ia, vor);
+    if (x.link) { const l = teilenEl("div", "hinweis", "Link: " + x.link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 60)); inh.append(l); }
+    const ok = teilenEl("button", "primary", "★ Auf Wunschliste"); ok.type = "button";
+    ok.onclick = () => {
+      if (!ia.value.trim()) { ia.focus(); return; }
+      dlg.close(); extUebernehmen([{ band: ib.value.trim(), album: ia.value.trim(), link: x.link, jahr, mbid, format: "LP", quelle: "teilen" }]);
+    };
+    kn.append(zu, sp, ok);
+    // Vorschläge aus MusicBrainz (nur wenn online)
+    const q = x.band && x.album ? "release:(" + lucene(x.album) + ") AND artist:(" + lucene(x.band) + ")" : lucene(x.suche || x.album);
+    if (q.trim()) {
+      sucheOnline(q).then(l => {
+        const gesehen = new Set();
+        l.filter(v => v.band && v.album && !gesehen.has(norm(v.band + v.album)) && gesehen.add(norm(v.band + v.album))).slice(0, 3).forEach(v => {
+          const b = teilenEl("button", "", ""); b.type = "button"; b.style.cssText = "text-align:left;line-height:1.3";
+          b.append(teilenEl("b", "", v.band + " – " + v.album), teilenEl("small", "", [v.jahr, v.formatRoh].filter(Boolean).join(" · ")));
+          b.querySelector("small").style.cssText = "display:block;opacity:.7";
+          b.onclick = () => { ib.value = v.band; ia.value = v.album; mbid = v.mbid || ""; jahr = v.jahr || ""; vor.replaceChildren(teilenEl("div", "hinweis", "✓ Vorschlag übernommen")); };
+          vor.append(b);
+        });
+        if (vor.children.length) vor.prepend(teilenEl("div", "hinweis", "Meintest du:"));
+      }).catch(() => {});
+    }
+  }
+  if (!dlg.open) dlg.showModal();
+  const h = $("#teilenTitel"); h.tabIndex = -1; h.focus();
+}
+function teilenStart() {
+  const p = new URLSearchParams(location.search);
+  if (!(p.has("title") || p.has("text") || p.has("url"))) return;
+  const d = { title: p.get("title") || "", text: p.get("text") || "", url: p.get("url") || "" };
+  try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+  const los = () => { const g = document.getElementById("zugang"); if (g && !g.hidden) return setTimeout(los, 600); setTimeout(() => teilenZeigen(d), 400); };
+  los();
+}
+teilenStart();
 try { if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) {}
 </script>
 </body>
